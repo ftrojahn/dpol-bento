@@ -6,7 +6,7 @@ NOLOCALBUILD=0
 
 # FUNCTION LIBRARIES
 usage() {                                                                                    
-    cat <<EOF
+cat <<EOF
 usage: bento init | deploy | diff | build [dry-run|test|switch] | status | flake-update [input]
 
 bento init
@@ -33,196 +33,198 @@ bento flake-update [input]
 env NAME=someconfig bento deploy|build
 : only build / deploy the system "someconfig"
 EOF
-    exit 0
+exit 0
 }
 
 check_bento() {
-    IS_BENTO=1
-    test -d hosts || IS_BENTO=0
-    test -f config.sh || IS_BENTO=0
-    if [ "${IS_BENTO}" -eq 0 ]
-    then
-        echo "ERROR"
-        echo "$PWD isn't a bento compatible directory, you need a host directory and a config.sh file"
-        echo ""
-        exit 6
-    fi
+IS_BENTO=1
+test -d hosts || IS_BENTO=0
+test -f config.sh || IS_BENTO=0
+if [ "${IS_BENTO}" -eq 0 ]
+then
+echo "ERROR"
+echo "$PWD isn't a bento compatible directory, you need a host directory and a config.sh file"
+echo ""
+exit 6
+fi
 }
 
 version_diff() {
-    cd "${CHROOT_DIR}" || exit 5
+cd "${CHROOT_DIR}" || exit 5
 
-    for i in $1
-    do
-        test -d "${i}" || continue
+for i in $1
+do
+test -d "${i}" || continue
 
-        LASTLOG=$(find "${i}/logs/" -type f | sort -n | tail -n 1)
-        LASTLOGVERSION="$(basename "$LASTLOG" | awk -F '_' '{ print $2 }' )"
-        EXPECTED_CONFIG="$(awk -F '=' -v host="${i}" 'host == $1 { print $2 }' states.txt)"
+LASTLOG=$(find "${i}/logs/" -type f | sort -n | tail -n 1)
+LASTLOGVERSION="$(basename "$LASTLOG" | awk -F '_' '{ print $2 }' )"
+EXPECTED_CONFIG="$(awk -F '=' -v host="${i}" 'host == $1 { print $2 }' states.txt)"
 
-        # we can't do anything for non-flakes systems
-        if [ -z "${EXPECTED_CONFIG}" ]; then continue ; fi
+# we can't do anything for non-flakes systems
+if [ -z "${EXPECTED_CONFIG}" ]; then continue ; fi
 
-        if [ -n "${LASTLOG}" ]
-        then
-            if [ ! "${LASTLOGVERSION}" = "${EXPECTED_CONFIG}" ]
-            then
-                echo "Changes in $i between ${LASTLOGVERSION} and ${EXPECTED_CONFIG}"
+if [ -n "${LASTLOG}" ]
+then
+    if [ ! "${LASTLOGVERSION}" = "${EXPECTED_CONFIG}" ]
+    then
+	echo "Changes in $i between ${LASTLOGVERSION} and ${EXPECTED_CONFIG}"
 
-                # better output if nvd is available
-                if type nvd 2>/dev/null >/dev/null
-                then
-                    nvd diff "/nix/store/${LASTLOGVERSION}" "/nix/store/${EXPECTED_CONFIG}"
-                else
-                    nix store diff-closures "/nix/store/${LASTLOGVERSION}" "/nix/store/${EXPECTED_CONFIG}"
-                fi
-            else
-                echo "$i is running the latest version"
-            fi
-            echo "-------------"
-        fi
-    done
+	# better output if nvd is available
+	if type nvd 2>/dev/null >/dev/null
+	then
+	    nvd diff "/nix/store/${LASTLOGVERSION}" "/nix/store/${EXPECTED_CONFIG}"
+	else
+	    nix store diff-closures "/nix/store/${LASTLOGVERSION}" "/nix/store/${EXPECTED_CONFIG}"
+	fi
+    else
+	echo "$i is running the latest version"
+    fi
+    echo "-------------"
+fi
+done
 }
 
 display_status() {
-    if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
-        PRETTY_OUT_COLUMN=$(ssh "${REMOTE_IP}" "ls -1 \"${CHROOT_DIR}\" | awk '{ if(length(\$1) > max) { max = length(\$1) }} END { print max }'")
+if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
+PRETTY_OUT_COLUMN=$(ssh "${REMOTE_IP}" "ls -1 \"${CHROOT_DIR}\" | awk '{ if(length(\$1) > max) { max = length(\$1) }} END { print max }'")
+else
+PRETTY_OUT_COLUMN=$(ls -1 "${CHROOT_DIR}" | awk '{ if(length($1) > max) { max = length($1) }} END { print max }')
+fi
+
+# printf isn't aware of emojis, need -2 chars per emoji
+printf "%${PRETTY_OUT_COLUMN}s %15s %16s %18s %40s\n" \
+"machine" "local version" "remote version" "state" "elapsed time since"
+
+printf "%${PRETTY_OUT_COLUMN}s %15s %16s %18s %40s\n" \
+"-------" "---------" "-----------" "-------------" "-------------"
+
+if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
+HOSTS=$(ssh "${REMOTE_IP}" "find ${CHROOT_DIR} -mindepth 1 -maxdepth 1 -type d")
+else
+HOSTS=$(find "${CHROOT_DIR}" -mindepth 1 -maxdepth 1 -type d)
+fi
+
+for i in $HOSTS
+do
+if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
+    RESULT=$(ssh "${REMOTE_IP}" "find \"${i}/logs/\" -type f -cnewer \"${i}/last_change_date\" | sort -n")
+else
+    RESULT=$(find "${i}/logs/" -type f -cnewer "${i}/last_change_date" | sort -n)
+fi
+
+# date calculation
+if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
+    LASTLOG=$(ssh "${REMOTE_IP}" "find \"${i}/logs/\" -type f | sort -n | tail -n 1")
+    LASTCONFIG=$(ssh "${REMOTE_IP}" "date -r \"${i}/last_change_date\" \"+%s\"")
+else
+    LASTLOG=$(find "${i}/logs/" -type f | sort -n | tail -n 1)
+    LASTCONFIG=$(date -r "${i}/last_change_date" "+%s")
+fi
+ELAPSED_SINCE_LATE="new config $(elapsed_time $(( $(date +%s) - "$LASTCONFIG")))"
+if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
+    EXPECTED_CONFIG=$(ssh ${REMOTE_IP} "awk -F '=' -v host=\"${i}\" 'host == \"${1}\" { print \"${2}\" }' ${CHROOT_DIR}/states.txt | cut -b 1-8")
+else
+    EXPECTED_CONFIG=$(awk -F '=' -v host="${i}" 'host == $1 { print $2 }' "${CHROOT_DIR}/states.txt" | cut -b 1-8)
+fi
+
+if [ -z "${EXPECTED_CONFIG}" ]; then EXPECTED_CONFIG="non-flakes" ; fi
+
+# skip if no logs (for new hosts)
+if     [ -z "${LASTLOG}" ]
+then
+    display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "" "new machine    "  "($ELAPSED_SINCE_LATE)    "
+    continue
+fi
+
+LASTLOGVERSION="$(echo "$LASTLOG" | awk -F '_' '{ print $2 }' | awk -F '-' '{ print $1 }' )"
+#NIXPKGS_DATE="$(echo "$LASTLOG" | awk -F '_' '{ print $2 }' | awk -F '-' '{ printf("%s", $NF) }' )"
+if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
+    LASTTIME=$(ssh "${REMOTE_IP}" "date -r \"$LASTLOG\" \"+%s\"")
+    STATE=$(ssh ${REMOTE_IP} "grep \"^${i}=${LASTLOGVERSION}\" ${CHROOT_DIR}/states.txt >/dev/null")
+else
+    LASTTIME=$(date -r "$LASTLOG" "+%s")
+    STATE=$(grep "^${i}=${LASTLOGVERSION}" ${CHROOT_DIR}/states.txt >/dev/null)
+fi
+
+ELAPSED_SINCE_UPDATE="build $(elapsed_time $(( $(date +%s) - "$LASTTIME" )))"
+
+if $STATE
+then
+    MATCH="💚"
+    MATCH_IF=1
+else
+    # we don't know the state of a non-flake
+    if [ "${EXPECTED_CONFIG}" = "non-flakes" ]
+    then
+	MATCH="📌"
     else
-        PRETTY_OUT_COLUMN=$(ls -1 "${CHROOT_DIR}" | awk '{ if(length($1) > max) { max = length($1) }} END { print max }')
+	MATCH="🛑"
     fi
+    MATCH_IF=0
+fi
 
-    # printf isn't aware of emojis, need -2 chars per emoji
-    printf "%${PRETTY_OUT_COLUMN}s %15s %16s %18s %40s\n" \
-    	"machine" "local version" "remote version" "state" "elapsed time since"
+SHORT_VERSION="$(echo "$LASTLOGVERSION" | cut -b 1-8)"
 
-    printf "%${PRETTY_OUT_COLUMN}s %15s %16s %18s %40s\n" \
-    	"-------" "---------" "-----------" "-------------" "-------------"
+# check if latest log contains success
+if echo "$LASTLOG" | grep autoupdate >/dev/null
+then
+    display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "   auto updated 🤖" "($ELAPSED_SINCE_UPDATE)"
+    continue
+fi
 
-    if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
-        HOSTS=$(ssh "${REMOTE_IP}" "find ${CHROOT_DIR} -mindepth 1 -maxdepth 1 -type d")
+# Too many logs while there should be only one
+if [ "$(echo "$RESULT" | awk 'END { print NR }')" -gt 1 ]
+then
+    display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "extra logs 🔥" "($ELAPSED_SINCE_UPDATE) ($ELAPSED_SINCE_LATE)"
+    continue
+fi
+
+# no result since we updated configuration files
+# the client is not up to date
+if [ -z "$RESULT" ]
+then
+    if [ "${MATCH_IF}" -eq 0 ]
+    then
+	display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "rebuild pending 🚩" "($ELAPSED_SINCE_UPDATE) ($ELAPSED_SINCE_LATE)"
     else
-        HOSTS=$(find "${CHROOT_DIR}" -mindepth 1 -maxdepth 1 -type d)
+	display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "sync pending 🚩" "($ELAPSED_SINCE_UPDATE) ($ELAPSED_SINCE_LATE)"
     fi
+    # if no new log
+    # then it can't be in another further state
+    continue
+fi
 
-    for i in $HOSTS
-    do
-        if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
-            RESULT=$(ssh "${REMOTE_IP}" "find \"${i}/logs/\" -type f -cnewer \"${i}/last_change_date\" | sort -n")
-        else
-            RESULT=$(find "${i}/logs/" -type f -cnewer "${i}/last_change_date" | sort -n)
-        fi
+# check if latest log contains rollback
+if echo "$LASTLOG" | grep rollback >/dev/null
+then
+    display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "    rollbacked ⏪" "($ELAPSED_SINCE_UPDATE)"
+fi
 
-        # date calculation
-        if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
-            LASTLOG=$(ssh "${REMOTE_IP}" "find \"${i}/logs/\" -type f | sort -n | tail -n 1")
-            LASTCONFIG=$(ssh "${REMOTE_IP}" "date -r \"${i}/last_change_date\" \"+%s\"")
-        else
-            LASTLOG=$(find "${i}/logs/" -type f | sort -n | tail -n 1)
-            LASTCONFIG=$(date -r "${i}/last_change_date" "+%s")
-        fi
-        ELAPSED_SINCE_LATE="new config $(elapsed_time $(( $(date +%s) - "$LASTCONFIG")))"
-        if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
-            EXPECTED_CONFIG=$(ssh ${REMOTE_IP} "awk -F '=' -v host=\"${i}\" 'host == \"${1}\" { print \"${2}\" }' ${CHROOT_DIR}/states.txt | cut -b 1-8")
-        else
-            EXPECTED_CONFIG=$(awk -F '=' -v host="${i}" 'host == $1 { print $2 }' "${CHROOT_DIR}/states.txt" | cut -b 1-8)
-        fi
+# check if latest log contains success
+if echo "$LASTLOG" | grep success >/dev/null
+then
+    display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "    up to date 💚" "($ELAPSED_SINCE_UPDATE)"
+fi
 
-        if [ -z "${EXPECTED_CONFIG}" ]; then EXPECTED_CONFIG="non-flakes" ; fi
+# check if latest log contains failure
+if echo "$LASTLOG" | grep failure >/dev/null
+then
+    display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "       failing 🔥" "($ELAPSED_SINCE_UPDATE) ($ELAPSED_SINCE_LATE)"
+fi
 
-        # skip if no logs (for new hosts)
-        if     [ -z "${LASTLOG}" ]
-        then
-            display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "" "new machine    "  "($ELAPSED_SINCE_LATE)    "
-            continue
-        fi
-
-        LASTLOGVERSION="$(echo "$LASTLOG" | awk -F '_' '{ print $2 }' | awk -F '-' '{ print $1 }' )"
-        #NIXPKGS_DATE="$(echo "$LASTLOG" | awk -F '_' '{ print $2 }' | awk -F '-' '{ printf("%s", $NF) }' )"
-        if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
-            LASTTIME=$(ssh "${REMOTE_IP}" "date -r \"$LASTLOG\" \"+%s\"")
-            STATE=$(ssh ${REMOTE_IP} "grep \"^${i}=${LASTLOGVERSION}\" ${CHROOT_DIR}/states.txt >/dev/null")
-        else
-            LASTTIME=$(date -r "$LASTLOG" "+%s")
-            STATE=$(grep "^${i}=${LASTLOGVERSION}" ${CHROOT_DIR}/states.txt >/dev/null)
-        fi
-
-        ELAPSED_SINCE_UPDATE="build $(elapsed_time $(( $(date +%s) - "$LASTTIME" )))"
-
-        if $STATE
-        then
-            MATCH="💚"
-            MATCH_IF=1
-        else
-            # we don't know the state of a non-flake
-            if [ "${EXPECTED_CONFIG}" = "non-flakes" ]
-            then
-                MATCH="📌"
-            else
-                MATCH="🛑"
-            fi
-            MATCH_IF=0
-        fi
-
-        SHORT_VERSION="$(echo "$LASTLOGVERSION" | cut -b 1-8)"
-
-        # check if latest log contains success
-        if echo "$LASTLOG" | grep autoupdate >/dev/null
-        then
-            display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "   auto updated 🤖" "($ELAPSED_SINCE_UPDATE)"
-            continue
-        fi
-
-        # Too many logs while there should be only one
-        if [ "$(echo "$RESULT" | awk 'END { print NR }')" -gt 1 ]
-        then
-            display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "extra logs 🔥" "($ELAPSED_SINCE_UPDATE) ($ELAPSED_SINCE_LATE)"
-            continue
-        fi
-
-        # no result since we updated configuration files
-        # the client is not up to date
-        if [ -z "$RESULT" ]
-        then
-            if [ "${MATCH_IF}" -eq 0 ]
-            then
-                display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "rebuild pending 🚩" "($ELAPSED_SINCE_UPDATE) ($ELAPSED_SINCE_LATE)"
-            else
-                display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "sync pending 🚩" "($ELAPSED_SINCE_UPDATE) ($ELAPSED_SINCE_LATE)"
-            fi
-            # if no new log
-            # then it can't be in another further state
-            continue
-        fi
-
-        # check if latest log contains rollback
-        if echo "$LASTLOG" | grep rollback >/dev/null
-        then
-            display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "    rollbacked ⏪" "($ELAPSED_SINCE_UPDATE)"
-        fi
-
-        # check if latest log contains success
-        if echo "$LASTLOG" | grep success >/dev/null
-        then
-            display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "    up to date 💚" "($ELAPSED_SINCE_UPDATE)"
-        fi
-
-        # check if latest log contains failure
-        if echo "$LASTLOG" | grep failure >/dev/null
-        then
-            display_table "$PRETTY_OUT_COLUMN" "$i" "${EXPECTED_CONFIG}" "${SHORT_VERSION} ${MATCH}" "       failing 🔥" "($ELAPSED_SINCE_UPDATE) ($ELAPSED_SINCE_LATE)"
-        fi
-
-    done
+done
 
 
 }
 user_exists() {
-    # skip if flag is set
-    if [ "${SKIP_USER_CHECK:-0}" -eq 1 ]; then return 0 ; fi
-    user="$1"
+# skip if flag is set
+if [ "${SKIP_USER_CHECK:-0}" -eq 1 ]; then return 0 ; fi
+user="$1"
     if [ "${IS_REMOTE_MODE}" -eq 1 ]; then
         if ! ssh ${REMOTE_IP} "id \"${user}\"" >/dev/null 2>/dev/null; then
-            echo "you need a system user in your fleet for ${user}"
+            echo "You need a system user in your fleet for ${user}."
+            echo "Or: your fleet.nix has not been deployed to your bento host."
+            echo "Or: assign corresponding user (root) in your .ssh/config for the bento host."
             exit 3
         fi
     else
