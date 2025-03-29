@@ -654,6 +654,15 @@ do
 done
 )
 
+    echo $TARGET
+LEGACY=$(
+for legacy in $(find hosts -maxdepth 2 -type f -name configuration.nix)
+do
+    TARGET="$(dirname "${legacy}")"
+    echo ${TARGET##*/}
+done
+)
+
 # if we don't give a name as an environment variable
 if [ -z "${NAME}" ]
 then
@@ -661,10 +670,10 @@ then
     PRETTY_OUT_COLUMN=$( ( ls -1 ; echo "$FLAKES" ) | awk '{ if(length($1) > max) { max = length($1) }} END { print max }')
 else
     # otherwise we need to figure if a directory name or a flake output has that name
-    MATCH=$(echo "$FLAKES" | awk -v name="${NAME}" 'BEGIN { sum = 0 } name == $1 { sum=sum+1 } END { print sum }')
+    MATCH=$(echo "$FLAKES" "$LEGACY" | awk -v name="${NAME}" 'BEGIN { sum = 0 } name == $1 { sum=sum+1 } END { print sum }')
     if [ "$MATCH" -ne 1 ]
     then
-        echo "Found ${MATCH} systems with this name"
+        echo "Found ${MATCH} flake systems with this name"
         exit 2
     else
         for flakes in $(find . -name flake.nix)
